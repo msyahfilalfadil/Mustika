@@ -10,41 +10,35 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.mustika.data.Role
 import com.example.mustika.data.Session
-import com.example.mustika.ui.gudang.GudangScreen
-import com.example.mustika.ui.gudang.OrderDetailScreen
-import com.example.mustika.ui.gudang.ScanScreen
+import com.example.mustika.data.User
+import com.example.mustika.ui.admin.UserFormScreen
+import com.example.mustika.ui.home.HomeScreen
 import com.example.mustika.ui.login.LoginScreen
-import com.example.mustika.ui.marketplace.MarketplaceScreen
-import com.example.mustika.ui.owner.OwnerScreen
-import com.example.mustika.ui.sales.StoreMenuManagementScreen
-import com.example.mustika.ui.sales.StoreMenuScreen
+import com.example.mustika.ui.orders.OrderDetailScreen
 
-private fun homeFor(role: Role): String = when (role) {
-    Role.ADMIN_GUDANG -> "gudang"
-    Role.MARKETPLACE -> "marketplace"
-    Role.OWNER -> "owner"
-    Role.STORE_MENU -> "store_management"
-    Role.CUSTOMER -> "buyer_store"
+private object Routes {
+    const val LOGIN = "login"
+    const val HOME = "home"
+    const val ORDER = "order/{sn}"
+    const val USER_NEW = "user/new"
+    const val USER_EDIT = "user/{id}"
+
+    fun order(sn: String) = "order/$sn"
+    fun userEdit(id: Long) = "user/$id"
 }
 
-// Penjaga akses: layar hanya tampil bila role pengguna termasuk yang diizinkan.
-// Kalau bukan tempatnya, pengguna dikembalikan ke halaman miliknya sendiri
-// (atau ke login bila belum masuk).
+/**
+ * Shows [content] only to a signed-in user whose role is in [allowed] (any role when null).
+ * Anyone else is sent back to the login screen.
+ */
 @Composable
-private fun RoleGuard(
-    nav: NavHostController,
-    allowed: Set<Role>,
-    content: @Composable () -> Unit
-) {
-    val user = Session.currentUser
-    if (user != null && user.role in allowed) {
-        content()
+private fun Guarded(nav: NavHostController, allowed: Set<Role>? = null, content: @Composable (User) -> Unit) {
+    val user = Session.user
+    if (user != null && (allowed == null || user.role in allowed)) {
+        content(user)
     } else {
         LaunchedEffect(user) {
-            val target = if (user == null) "login" else homeFor(user.role)
-            nav.navigate(target) {
-                popUpTo(nav.graph.id) { inclusive = true }
-            }
+            nav.navigate(Routes.LOGIN) { popUpTo(0) { inclusive = true } }
         }
     }
 }
@@ -53,67 +47,43 @@ private fun RoleGuard(
 fun AppNavigation() {
     val nav = rememberNavController()
 
-    val logout: () -> Unit = {
-        Session.currentUser = null
-        nav.navigate("login") {
-            popUpTo(nav.graph.id) { inclusive = true }
-        }
-    }
-
-    NavHost(navController = nav, startDestination = "login") {
-        composable("login") {
-            LoginScreen(
-                onLoginSuccess = { user ->
-                    nav.navigate(homeFor(user.role)) {
-                        popUpTo("login") { inclusive = true }
-                    }
-                }
-            )
+    NavHost(navController = nav, startDestination = Routes.LOGIN) {
+        composable(Routes.LOGIN) {
+            LoginScreen(onSignedIn = { user ->
+                Session.signIn(user)
+                nav.navigate(Routes.HOME) { popUpTo(Routes.LOGIN) { inclusive = true } }
+            })
         }
 
-        composable("gudang") {
-            RoleGuard(nav, setOf(Role.ADMIN_GUDANG)) {
-                GudangScreen(
-                    onOpenOrder = { sn -> nav.navigate("order/$sn") },
-                    onScan = { nav.navigate("scan") },
-                    onLogout = logout
+        composable(Routes.HOME) {
+            Guarded(nav) { user ->
+                HomeScreen(
+                    user = user,
+                    onOpenOrder = { nav.navigate(Routes.order(it)) },
+                    onCreateUser = { nav.navigate(Routes.USER_NEW) },
+                    onEditUser = { nav.navigate(Routes.userEdit(it)) },
+                    onSignOut = {
+                        Session.signOut()
+                        nav.navigate(Routes.LOGIN) { popUpTo(0) { inclusive = true } }
+                    },
                 )
             }
         }
-        composable("scan") {
-            RoleGuard(nav, setOf(Role.ADMIN_GUDANG)) {
-                ScanScreen(
-                    onBack = { nav.popBackStack() },
-                    onFound = { sn ->
-                        nav.navigate("order/$sn") {
-                            popUpTo("scan") { inclusive = true }
-                        }
-                    }
-                )
+
+        composable(Routes.ORDER, arguments = listOf(navArgument("sn") { type = NavType.StringType })) { entry ->
+            Guarded(nav) {
+                OrderDetailScreen(orderSn = entry.arguments?.getString("sn").orEmpty(), onBack = { nav.popBackStack() })
             }
         }
-        composable(
-            route = "order/{sn}",
-            arguments = listOf(navArgument("sn") { type = NavType.StringType })
-        ) { entry ->
-            RoleGuard(nav, setOf(Role.ADMIN_GUDANG)) {
-                OrderDetailScreen(
-                    sn = entry.arguments?.getString("sn").orEmpty(),
-                    onBack = { nav.popBackStack() }
-                )
+
+        composable(Routes.USER_NEW) {
+            Guarded(nav, setOf(Role.ADMIN)) { UserFormScreen(userId = null, onDone = { nav.popBackStack() }) }
+        }
+
+        composable(Routes.USER_EDIT, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+            Guarded(nav, setOf(Role.ADMIN)) {
+                UserFormScreen(userId = entry.arguments?.getLong("id"), onDone = { nav.popBackStack() })
             }
-        }
-        composable("marketplace") {
-            RoleGuard(nav, setOf(Role.MARKETPLACE)) { MarketplaceScreen(onLogout = logout) }
-        }
-        composable("owner") {
-            RoleGuard(nav, setOf(Role.OWNER)) { OwnerScreen(onLogout = logout) }
-        }
-        composable("buyer_store") {
-            RoleGuard(nav, setOf(Role.CUSTOMER)) { StoreMenuScreen(onLogout = logout) }
-        }
-        composable("store_management") {
-            RoleGuard(nav, setOf(Role.STORE_MENU)) { StoreMenuManagementScreen(onLogout = logout) }
         }
     }
 }

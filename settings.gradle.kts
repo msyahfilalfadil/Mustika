@@ -24,4 +24,3 @@ dependencyResolutionManagement {
 
 rootProject.name = "Mustika"
 include(":app")
-include(":gudang")
